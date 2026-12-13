@@ -53,12 +53,24 @@ if __name__ == "__main__":
     x, t = get_data()              # x: (10000, 784) 测试图，t: (10000,) 正确答案
     network = init_network()       # 载入预训练权重（只做一次，predict 里反复使用）
 
+    # ================单张逐个运算================
     accuracy_cnt = 0               # 预测正确的计数器
     for i in range(len(x)):        # 逐张预测全部 10000 张测试图
         y = predict(network, x[i])       # 前向传播，得到 10 个类别的概率
         p = np.argmax(y)                 # 取概率最大的下标，即网络给出的答案（0~9）
         if p == t[i]:                    # 答对了
             accuracy_cnt += 1            # 计数 +1
+
+    # ================100张逐批运算================
+    accuracy_cnt = 0               # 预测正确的计数器
+    # 批处理 batch：一次打包 100 张图一起前向传播，比逐张快得多
+    batch_size = 100                                          # 每批图片数
+    for i in range(0, len(x), batch_size):                    # i = 0, 100, 200, ..., 9900
+        x_batch = x[i:i+batch_size]           # 取出这一批的 100 张图 → (100, 784)
+        y_batch = predict(network, x_batch)   # 批量前向传播 → (100, 10)：100 张图各自的 10 个概率
+        p = np.argmax(y_batch, axis=1)        # 每行取概率最大的下标 → (100,)：100 张图各自的答案
+        # 逐元素比较 100 个预测和 100 个标签，True=1，sum 累加答对数量
+        accuracy_cnt += np.sum(t[i:i+batch_size] == p)
 
     # 正确数 / 总数 = 准确率，预期约 0.9352
     print("Accuracy:" + str(float(accuracy_cnt) / len(x)))

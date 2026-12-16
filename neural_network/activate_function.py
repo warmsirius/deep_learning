@@ -2,10 +2,12 @@
 import numpy as np
 
 def sigmoid(x):
+    """sigmoid: 值越大返回越接近1，值越小返回接近于1，阶跃函数的平滑版"""
     return 1 / (1 + np.exp(-x))
 
 
 def relu(x):
+    """relu:输入大于0时，返回该值，小于0时，返回0"""
     return np.maximum(x, 0)
 
 

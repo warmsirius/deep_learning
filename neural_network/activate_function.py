@@ -18,7 +18,11 @@ def idengity_function(x):
 
 
 def softmax(x):
-    """分类:现实中输出层函数一般省略该函数"""
-    exp_a = np.exp(x)
-    sum_exp_a = np.sum(exp_a)
+    """分类: 按行独立地把加权和转成概率分布(每行和为1)"""
+    # 减去每行的最大值: 防止 exp 上溢(不加这个, 大输入会得到 nan)
+    # axis=-1 按最后一维(每行)求, keepdims 保持维度以便广播相减，
+    # 必须要keepdims，不然会损失axis=-1这个维度
+    exp_a = np.exp(x - np.max(x, axis=-1, keepdims=True))
+    # 每行除以自己的指数和, 批量输入(如 (100,10))也逐样本独立计算
+    sum_exp_a = np.sum(exp_a, axis=-1, keepdims=True)
     return exp_a / sum_exp_a

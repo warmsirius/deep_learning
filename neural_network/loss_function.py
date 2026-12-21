@@ -1,4 +1,4 @@
-"""损失函数: 以损失为线索找到最优权重
+"""损失函数: 以损失为线索找到最优权重(单个样本)
 t: 都是one-hot向量
 delta: 防止遇到log(0)导致后续无法计算
 
@@ -25,8 +25,13 @@ def mean_squared_error(y, t):
 
 
 def cross_entropy_error(y, t):
-    """交叉熵损失函数"""
+    """交叉熵损失函数: 支持单样本和任意大小的batch(多维输入)
+    y: softmax输出的概率; t: one-hot标签
+    单样本返回单样本损失; batch输入返回按batch_size平均的损失,
+    保证损失/梯度不随batch大小波动"""
     delta = 1e-7  # 极小值, 防止 y 中出现0时 log(0) 变为 -inf 导致无法计算
     # t * np.log(y + delta): one-hot下只有正确类别保留 log 概率, 其余乘0屏蔽;
-    # 逐元素取负、求和, 得到整个batch(或单个样本)的交叉熵误差
-    return np.sum(-t * np.log(y + delta))
+    # ndim>1 说明是batch输入(形状 (N, 类别数)), 除以 N 取平均;
+    # 单样本(ndim==1)除以1, 行为与原来一致
+    batch_size = y.shape[0] if y.ndim > 1 else 1
+    return np.sum(-t * np.log(y + delta)) / batch_size

@@ -14,7 +14,7 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "neural_network")))
 
 from dataset.mnist import load_mnist  # MNIST 数据下载/缓存/加载
-from two_layer_net_gradient import TwoLayerNet  # 两层网络(784->50->10)
+from neural_network.two_layer_net_gradient import TwoLayerNet  # 两层网络(784->50->10)
 
 
 def train(iters_num=10000, batch_size=100, lr=0.1, hidden_size=50):

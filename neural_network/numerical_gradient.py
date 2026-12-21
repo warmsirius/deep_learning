@@ -13,6 +13,9 @@ w0' = w0 - n * 梯度
 """
 import numpy as np
 
+from activate_function import softmax  # 输出层: 把加权和转成概率分布
+from loss_function import cross_entropy_error  # 损失: 衡量预测与正确解的差距
+
 
 # 1. 中心差分: 一元函数 f(x) 在点 x 处的导数
 def numerical_diff(f, x):
@@ -87,6 +90,52 @@ def numerical_gradient(f, x):
     return grad
 
 
+# 4. 梯度下降法: 沿负梯度方向反复更新参数, 一步步走向函数最小值
+# 更新公式: x_new = x - lr * grad  (grad 是梯度, lr 是学习率)
+# 原理: 梯度指向函数值增最快的方向, 所以反方向(负梯度)走, 函数值就会下降;
+def numerical_gradient_descent(f, init_x, lr=0.01, step_num=100):
+    """梯度下降: 从初始点 init_x 出发, 沿数值梯度的反方向更新 step_num 次
+    f:       接收 ndarray 返回标量的函数(通常是损失函数);
+    init_x:  参数初始值(ndarray), 会原地更新;
+    lr:      学习率(learning rate), 每次沿负梯度走多远;
+             太大 -> 会发散(越过最小值来回震荡), 太小 -> 收敛太慢/停半路;
+    step_num: 更新次数(步数);
+    返回: 走完 step_num 步后的参数值, 理想情况下接近 f 的最小值点。
+    """
+    x = init_x  # x 是当前参数位置, 之后每一步都在它上面更新
+
+    for i in range(step_num):  # 反复迭代 step_num 次
+        # 用数值梯度求当前点的梯度(通用版, 任意维度参数都行)
+        grad = numerical_gradient(f, x)
+        # 沿负梯度方向更新: 减号即"朝梯度反方向走 lr 那么远"
+        # 注意 - 是逐元素的, 形状与 x 相同的 grad 直接参与运算
+        x -= lr * grad
+
+    return x
+
+
+# 5. SimpleNet: 最小神经网络示例(1层, 输入2维 -> 输出3维), 用于演示
+# "用数值梯度求网络权重的梯度"—— 这是误差反向传播出现之前的标准做法
+class SimpleNet:
+    """简单网络: 只有权重 W 一个参数, predict 用 softmax 输出概率, loss 计算交叉熵"""
+
+    def __init__(self):
+        # 用高斯分布(均值0, 方差1)随机初始化权重矩阵, 形状 (2, 3):
+        # 输入向量是2维, 输出3个神经元 -> W 必须是 2x3
+        self.W = np.random.randn(2, 3)
+
+    def predict(self, x):
+        # 仿射变换: 输入向量 x(形状(2,)) 与 W(2x3) 点积, 得到 3 个神经元的加权和
+        return np.dot(x, self.W)
+
+    def loss(self, x, t):
+        """损失: x 是输入, t 是正确解标签(one-hot 向量); 返回交叉熵损失(标量)"""
+        z = self.predict(x)  # 前向传播: 算出输出层的加权和
+        y = softmax(z)  # softmax 把加权和转成和为1的概率分布
+        # 交叉熵: y 与正确解 t(one-hot)比较, 越接近正确答案损失越小
+        return cross_entropy_error(y, t)
+
+
 if __name__ == "__main__":
     # 自测: 对二次函数 f(x) = x^2 的和, 解析梯度为 2*x, 数值结果应与其一致
     def f(x):
@@ -102,3 +151,23 @@ if __name__ == "__main__":
 
     # 教学版与通用版结果应一致
     print(numerical_gradient_one_dim(f, x1))  # 约 [2. 4. 6.]
+
+    # 梯度下降自测: f 的最小值点在原点, 从 (3,4) 出发应走回 (0,0) 附近
+    init_x = np.array([3.0, 4.0])  # 初始点
+    print(numerical_gradient_descent(f, init_x, lr=0.1, step_num=100))
+    # 期望输出约 [6e-10, 8e-10], 即足够接近最小值点 [0. 0.]
+
+    # SimpleNet 自测: 求损失对整个权重矩阵 W 的数值梯度
+    net = SimpleNet()  # 建网(权重是随机的)
+    x = np.array([0.6, 0.9])  # 输入向量(2维)
+    t = np.array([0, 0, 1])  # 正确解标签(one-hot: 第3类是正确答案)
+
+    # 损失对 W 的梯度: 定义"接收 W 返回损失"的函数, 交给数值梯度
+    # 参数是 W 而不是 x —— 梯度计算和网络结构无关, 数值梯度都一样能用
+    def loss_W(W):
+        return net.loss(x, t)
+
+    dW = numerical_gradient(loss_W, net.W)
+    print("W:\n", net.W)
+    print("损失:", net.loss(x, t))
+    print("dW:\n", dW)  # 与 W 同形状的 2x3 矩阵, 每个元素是 ∂loss/∂W_ij

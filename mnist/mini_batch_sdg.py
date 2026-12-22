@@ -14,7 +14,7 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "neural_network")))
 
 from dataset.mnist import load_mnist  # MNIST 数据下载/缓存/加载
-from neural_network.two_layer_net_gradient import TwoLayerNet  # 两层网络(784->50->10)
+from two_layer_net_gradient import TwoLayerNet  # 两层网络(784->50->10)
 
 
 def train(iters_num=10000, batch_size=100, lr=0.1, hidden_size=50):
@@ -62,7 +62,7 @@ def train(iters_num=10000, batch_size=100, lr=0.1, hidden_size=50):
 if __name__ == "__main__":
     # 演示配置: 数值微分非常慢(每步约0.4s), 用小网络+少迭代让demo几分钟内跑完
     # 正式复现书里的结果(iters_num=10000, batch=100, hidden=50)需要反向传播, 见鱼书第5章
-    net, acc_list = train(iters_num=300, batch_size=10, lr=0.1, hidden_size=10)
+    net, acc_list = train(iters_num=300, batch_size=100, lr=0.1, hidden_size=10)
     print("训练精度记录:", acc_list)  # 应逐次上升, 说明网络确实在学
 
     # 最终成绩: 在从未参与训练的 10000 张测试图上算识别精度

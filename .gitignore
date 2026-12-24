@@ -13,3 +13,6 @@ wheels/
 .idea/
 .vscode/
 .DS_Store
+
+# Jupyter 自动保存的检查点
+.ipynb_checkpoints/

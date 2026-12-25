@@ -15,7 +15,7 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__f
 
 from dataset.mnist import load_mnist  # MNIST 数据下载/缓存/加载
 from two_layer_net_backward import TwoLayerNet  # 反向传播版两层网络
-from optimizer import SGD, Momentum
+from optimizer import SGD, Momentum, AdaGrad, RmsProp, Adam
 
 
 def train(iters_num=10000, batch_size=100, lr=0.1, hidden_size=50):
@@ -38,7 +38,11 @@ def train(iters_num=10000, batch_size=100, lr=0.1, hidden_size=50):
     
     lr = 0.1
     # optimizer = SGD(lr)
-    optimizer = Momentum(lr, momentum=0.9)
+    # optimizer = Momentum(lr, momentum=0.9)
+    # optimizer = AdaGrad(lr)
+    # optimizer = RmsProp(lr=lr, p=0.9)
+    optimizer = Adam()
+
 
 
     for i in range(iters_num):  # 主循环: 每次迭代"抽batch->求梯度->更新"

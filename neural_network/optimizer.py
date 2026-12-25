@@ -66,3 +66,101 @@ class Momentum:
             self.v[key] = self.momentum * self.v[key] - self.lr * grads[key]
             # 再沿新速度前进: 原地更新(+=), 保证各层持有的引用能看到新值
             params[key] += self.v[key]
+
+
+class AdaGrad:
+    """自适应梯度优化器(Adaptive Gradient)
+    在 SGD 基础上给每个参数单独配一个自适应学习率:
+    记录该参数历史梯度的平方和 h, 梯度一直很大的参数步长被缩小,
+    梯度稀疏(很少出现)的参数步长保持较大——"多动少调, 少动多调"
+    更新公式:
+        h = h + dL/dW * dL/dW          (累加历史梯度的平方)
+        W = W - lr / (sqrt(h) + eps) * dL/dW
+    优点: 学习率随训练自动衰减, 省去手动调 lr 的麻烦
+    缺点: h 只增不减, 训练后期步长趋近 0, 可能提前停止学习
+    用法(接口与 SGD/Momentum 一致, 可互相替换):
+        optimizer = AdaGrad(lr=0.1)
+        optimizer.update(network.params, grads)
+    """
+    def __init__(self, lr=0.1):
+        """lr: 初始学习率, 含义同 SGD; 实际步长 = lr / sqrt(历史梯度平方和)"""
+        self.lr = lr    # 学习率, 存成实例属性供 update 使用
+        self.h = None   # 历史梯度平方和字典 {"W1": ..., "b1": ...}, 首次 update 时才初始化
+
+    def update(self, params, grads):
+        """执行一步参数更新(接口与 SGD.update 相同)
+        params: 参数字典, 会被原地修改
+        grads:  梯度字典, 键与 params 相同
+        """
+        if self.h is None:  # 第一次调用时历史信息还是空的
+            self.h = {}     # 为每个参数建一个同形状的零数组, 之后逐步累加
+            for key, val in params.items():
+                self.h[key] = np.zeros_like(val)  # 与参数同形状、同类型(dtype)的零数组
+
+        for key in params.keys():  # 遍历每个参数, 逐个更新历史和参数
+            # 累加历史梯度平方: h 越大说明该参数之前梯度越猛, 步长该越小
+            self.h[key] += grads[key] * grads[key]
+            # 按自适应步长更新参数: lr 除以 sqrt(h) 实现逐参数缩放,
+            # + 1e-7 防止除零(h 全零时 sqrt(h)=0)
+            params[key] -= self.lr * grads[key] / (np.sqrt(self.h[key]) + 1e-7)
+
+
+class RmsProp:
+    def __init__(self, lr=0.1, p=0.9):
+        self.lr = lr
+        self.p = p
+        self.h = None
+
+    def update(self, params, grads):
+        if self.h is None:
+            self.h = {}
+            for key, val in params.items():
+                self.h[key] = np.zeros_like(val)
+
+        esp=1e-8
+        for key in params:
+            self.h[key] = self.p * self.h[key] + (1 - self.p) * grads[key] * grads[key]
+            params[key] -= self.lr * grads[key] / np.sqrt(self.h[key]+esp)
+
+
+class Adam:
+    def __init__(self, lr=0.001, beta1=0.9, beta2=0.999):
+        self.lr = lr
+        self.beta1 = beta1
+        self.beta2 = beta2
+        self.m = None
+        self.v = None
+        self.t = 0
+
+    def update(self, params, grads):
+        if self.v is None:
+            self.m = {}
+            self.v = {}
+            for key, val in params.items():
+                self.m[key] = np.zeros_like(val)
+                self.v[key] = np.zeros_like(val)
+
+        # 修正偏差
+        self.t += 1
+        eps = 1e-8
+        for key in params:
+             # 一阶矩：梯度 EMA（beta1）
+            self.m[key] = self.beta1 * self.m[key] + (1 - self.beta1) * grads[key]
+
+            # 二阶矩：梯度平方 EMA（beta2）
+            self.v[key] = self.beta2 * self.v[key] + (1 - self.beta2) * (grads[key] * grads[key])
+
+            # 偏差修正
+            m_hat = self.m[key] / (1 - self.beta1 ** self.t)
+            v_hat = self.v[key] / (1 - self.beta2 ** self.t)
+
+            # 更新参数：分子一阶，分母二阶开方
+            params[key] -= self.lr * m_hat / (np.sqrt(v_hat) + eps)
+
+            # 更新参数
+            params[key] -= self.lr * m_hat / (np.sqrt(v_hat) + eps)
+
+
+        
+
+

@@ -5,7 +5,7 @@
 import numpy as np
 from collections import OrderedDict
 
-from layers import Affin, SoftmaxWithLoss, Relu
+from layers import Affine, SoftmaxWithLoss, Relu
 from numerical_gradient import numerical_gradient  # 数值微分函数: 方法版实现依赖它
 
 
@@ -24,9 +24,9 @@ class TwoLayerNet:
 
         # 生成层(按正向传播顺序); dict(3.7+)保持插入顺序, 作用同书里的 OrderedDict
         self.layers = OrderedDict()
-        self.layers["Affine1"] = Affin(self.params["W1"], self.params["b1"])  # 仿射层1
+        self.layers["Affine1"] = Affine(self.params["W1"], self.params["b1"])  # 仿射层1
         self.layers["Relu1"] = Relu()  # 激活层
-        self.layers["Affine2"] = Affin(self.params["W2"], self.params["b2"])  # 仿射层2
+        self.layers["Affine2"] = Affine(self.params["W2"], self.params["b2"])  # 仿射层2
         self.lastLayer = SoftmaxWithLoss()  # 最后一层: softmax+交叉熵合并层, 单独放(反向传播起点)
 
     def predict(self, x):

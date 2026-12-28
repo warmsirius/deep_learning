@@ -55,7 +55,7 @@ class Sigmoid:
         return dx
 
 
-class Affin:
+class Affine:
     """Affine层(全连接层): out = x·W + b, 神经网络的"骨架"层
     反向传播要算 3 个导数: dL/dx(传给前一层), dL/dW 和 dL/db(留在本层更新参数用)"""
     def __init__(self, W, b):
@@ -143,3 +143,165 @@ if __name__ == "__main__":
     f = lambda z: layer.forward(z, t)  # 数值微分以"损失"为目标函数
     dx_num = numerical_gradient(f, xa)
     print("SoftmaxWithLoss dx 误差:", np.abs(dx - dx_num).max())  # 应 < 1e-8
+
+
+import numpy as np
+
+
+class BatchNormalization:
+    """
+    Batch Normalization
+    论文: http://arxiv.org/abs/1502.03167
+
+    前向:
+        train_flg=True  -> 用当前 mini-batch 的均值/方差归一化，并更新滑动平均统计量
+        train_flg=False -> 用训练阶段积累的 running_mean/running_var 归一化
+    后向:
+        需要把 gamma/beta 的梯度保存到 self.dgamma/self.dbeta，供优化器更新
+    """
+
+    def __init__(self, gamma, beta, momentum=0.9, running_mean=None, running_var=None):
+        # 可学习的缩放、平移参数，形状 (D,)
+        self.gamma = gamma
+        self.beta = beta
+
+        # 滑动平均的惯性系数：保留 momentum 比例的旧统计量
+        # running = momentum * old + (1 - momentum) * new
+        self.momentum = momentum
+
+        # 记录输入形状：Conv 层是 4 维 (N,C,H,W)，全连接层是 2 维 (N,D)
+        self.input_shape = None
+
+        # 推理阶段使用的全局均值/方差；初始为 None，第一次 forward 时自动初始化
+        self.running_mean = running_mean
+        self.running_var = running_var
+
+        # 反向传播需要的缓存
+        self.batch_size = None   # N
+        self.xc = None           # 中心化后的 x，形状 (N,D)
+        self.xn = None           # 归一化后的 x，形状 (N,D)
+        self.std = None          # 标准差，形状 (D,)
+        self.dgamma = None       # gamma 的梯度，形状 (D,)
+        self.dbeta = None        # beta 的梯度，形状 (D,)
+
+    def forward(self, x, train_flg=True):
+        # 保存原始形状，方便最后还原
+        self.input_shape = x.shape
+
+        # 非 2 维输入（如卷积层的 (N,C,H,W)）先展平成 (N, C*H*W)
+        if x.ndim != 2:
+            N, C, H, W = x.shape
+            x = x.reshape(N, -1)
+
+        out = self.__forward(x, train_flg)
+
+        # 还原成原始形状返回
+        return out.reshape(*self.input_shape)
+
+    def __forward(self, x, train_flg):
+        # 第一次调用时初始化 running 统计量
+        if self.running_mean is None:
+            N, D = x.shape
+            self.running_mean = np.zeros(D)
+            self.running_var = np.zeros(D)
+
+        if train_flg:
+            # ===== 训练模式：用当前 batch 统计量 =====
+            # 每个特征沿 batch 维求均值，形状 (D,)
+            mu = x.mean(axis=0)
+
+            # 中心化
+            xc = x - mu
+
+            # 方差：除以 N（BatchNorm 的标准做法，不是 N-1）
+            var = np.mean(xc ** 2, axis=0)
+
+            # 标准差，加 eps 防止除零
+            # 10e-7 实际等于 1e-6
+            std = np.sqrt(var + 10e-7)
+
+            # 归一化
+            xn = xc / std
+
+            # 缓存反向传播要用的量
+            self.batch_size = x.shape[0]
+            self.xc = xc
+            self.xn = xn
+            self.std = std
+
+            # 更新滑动平均统计量（供推理阶段使用）
+            self.running_mean = self.momentum * self.running_mean + (1 - self.momentum) * mu
+            self.running_var = self.momentum * self.running_var + (1 - self.momentum) * var
+        else:
+            # ===== 推理模式：用训练阶段积累的 running 统计量 =====
+            xc = x - self.running_mean
+            xn = xc / np.sqrt(self.running_var + 10e-7)
+
+        # 缩放 + 平移，让网络恢复表达能力
+        out = self.gamma * xn + self.beta
+        return out
+
+    def backward(self, dout):
+        # 与 forward 对称：非 2 维梯度先展平
+        if dout.ndim != 2:
+            N, C, H, W = dout.shape
+            dout = dout.reshape(N, -1)
+
+        dx = self.__backward(dout)
+
+        # 还原成输入形状
+        dx = dx.reshape(*self.input_shape)
+        return dx
+
+    def __backward(self, dout):
+        # ===== 1. gamma / beta 的梯度 =====
+        # out = gamma * xn + beta
+        # beta 是加法，梯度沿 batch 求和
+        dbeta = dout.sum(axis=0)
+
+        # gamma 乘在 xn 上，梯度为 xn * dout 再沿 batch 求和
+        dgamma = np.sum(self.xn * dout, axis=0)
+
+        # ===== 2. 从 out 反传到 xn =====
+        # dxn = gamma * dout
+        dxn = self.gamma * dout
+
+        # ===== 3. 从 xn 反传到 xc 和 std =====
+        # xn = xc / std
+        # 直接路径：dxc = dxn / std
+        dxc = dxn / self.std
+
+        # 通过 std 的路径：std = sqrt(var + eps)
+        # dstd = -sum(dxn * xc / std^2, axis=0)
+        dstd = -np.sum((dxn * self.xc) / (self.std * self.std), axis=0)
+
+        # std = sqrt(var + eps)  ->  dvar = 0.5 * dstd / std
+        dvar = 0.5 * dstd / self.std
+
+        # var = mean(xc^2)  ->  dvar 对 xc 的贡献
+        # 系数 2/N 来自求导：d(mean(xc^2))/d(xc) = 2*xc/N
+        dxc += (2.0 / self.batch_size) * self.xc * dvar
+
+        # ===== 4. 从 xc = x - mu 反传到 x =====
+        # 关键：mu 是所有样本共享的标量（每个特征一个），
+        # 所以 mu 的梯度要把所有样本的 dxc 沿 batch 维加起来
+        #
+        # ∂L/∂mu = Σ_i dxc_i * (∂xc_i/∂mu) = -Σ_i dxc_i
+        # 代码里 dmu 存的是 Σ_i dxc_i（差一个负号，下一步会用到）
+        dmu = np.sum(dxc, axis=0)
+
+        # x_i 的梯度有两条路径：
+        #   路径1: x_i -> xc_i            贡献 dxc_i
+        #   路径2: x_i -> mu -> 所有 xc_j  贡献 (∂L/∂mu) * (1/N) = -dmu/N
+        # 合起来: dx_i = dxc_i - dmu/N
+        #
+        # 直观理解：减去所有样本 dxc 的均值，
+        # 因为 xc = x - mean(x) 对"整体平移"不敏感。
+        dx = dxc - dmu / self.batch_size
+
+        # 保存参数梯度，供优化器更新 gamma/beta
+        self.dgamma = dgamma
+        self.dbeta = dbeta
+
+        return dx
+    

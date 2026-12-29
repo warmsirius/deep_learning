@@ -68,6 +68,33 @@ class Momentum:
             params[key] += self.v[key]
 
 
+class Nesterov:
+    def __init__(self, lr=0.01, momentum=0.9):
+        self.lr = lr                    # 学习率 (η)
+        self.momentum = momentum        # 动量系数 (γ 或 μ)
+        self.v = None                   # 速度/动量状态变量，初始为 None
+
+    def update(self, params, grads):
+        # 如果 v 还未初始化，则根据 params 的结构创建全零的字典
+        if self.v is None:
+            self.v = {}
+            for key, val in params.items():
+                self.v[key] = np.zeros_like(val)
+        
+        # 遍历每一个参数，进行更新
+        for key in params.keys():
+            # 第1步: 更新速度变量 (v)
+            # v = momentum * v - lr * grad
+            # 这部分结合了传统的动量项和当前的梯度
+            self.v[key] *= self.momentum
+            self.v[key] -= self.lr * grads[key]
+            
+            # 第2步: 更新参数 (params)
+            # params += momentum^2 * v - (1 + momentum) * lr * grad
+            params[key] += self.momentum * self.momentum * self.v[key]
+            params[key] -= (1 + self.momentum) * self.lr * grads[key]
+
+
 class AdaGrad:
     """自适应梯度优化器(Adaptive Gradient)
     在 SGD 基础上给每个参数单独配一个自适应学习率:
@@ -105,7 +132,7 @@ class AdaGrad:
             params[key] -= self.lr * grads[key] / (np.sqrt(self.h[key]) + 1e-7)
 
 
-class RmsProp:
+class RMSprop:
     def __init__(self, lr=0.1, p=0.9):
         self.lr = lr
         self.p = p

@@ -109,44 +109,6 @@ class SoftmaxWithLoss:
         dx = (self.y - self.t) / batch_size  # (y - t): 每个样本10个类别各一个差值
         return dx
 
-    
-
-if __name__ == "__main__":
-    # 自测: 与手算结果对照
-    relu = Relu()
-    x = np.array([[1.0, -0.5], [-2.0, 3.0]])
-    print(relu.forward(x))   # [[ 1. 0.], [0. 3.]]: 负数全变0
-    print(relu.backward(np.ones((2, 2))))  # [[1. 0.], [0. 1.]]: 负数位置梯度断流
-
-    sig = Sigmoid()
-    print(sig.forward(np.array([0.0])))   # [0.5]
-    # 0.5*(1-0.5)=0.25
-    print(sig.backward(np.array([1.0])))  # [0.25]
-
-    # Affin 自测: 用数值微分对照解析反向传播的结果(应基本一致)
-    from numerical_gradient import numerical_gradient
-    affin = Affin(W=np.random.randn(3, 2), b=np.random.randn(2))
-    xa = np.random.randn(4, 3)  # batch=4, 输入3维
-    dout = np.ones((4, 2))      # dL/dOut 全1, 相当于对 Out^2/2 求导
-    affin.forward(xa)  # 先正向传播, 层内部缓存 x, 反向传播要用
-    dx = affin.backward(dout)   # 解析梯度
-    f = lambda z: np.sum(np.dot(z, affin.W) + affin.b)  # 目标函数: sum(Out), 其dL/dOut恰好全1
-    dx_num = numerical_gradient(f, xa)  # 数值梯度
-    print("Affin dx 误差:", np.abs(dx - dx_num).max())  # 应 < 1e-8
-
-    # SoftmaxWithLoss 自测: backward 的 (y-t)/N 应等于损失对 x 的数值梯度
-    layer = SoftmaxWithLoss()
-    xa = np.random.randn(2, 3)          # 仿射输出 a, batch=2
-    t = np.array([[1, 0, 0], [0, 1, 0]])  # one-hot 标签
-    layer.forward(xa, t)
-    dx = layer.backward(1)
-    f = lambda z: layer.forward(z, t)  # 数值微分以"损失"为目标函数
-    dx_num = numerical_gradient(f, xa)
-    print("SoftmaxWithLoss dx 误差:", np.abs(dx - dx_num).max())  # 应 < 1e-8
-
-
-import numpy as np
-
 
 class BatchNormalization:
     """
@@ -304,4 +266,71 @@ class BatchNormalization:
         self.dbeta = dbeta
 
         return dx
-    
+
+
+class Dropout:
+    """Dropout层: 训练时随机"丢弃"一部分神经元, 抑制过拟合
+    机制: 每次前向传播按概率 dropout_ratio 独立决定每个元素是否置0,
+    剩下的元素乘 1/(1-dropout_ratio) 放大, 保持总体期望不变(即 inverted dropout 写法)
+    为什么能抗过拟合: 网络不能依赖某个特定神经元, 相当于同时训练大量"稀疏子网络"
+    注意: 推理时(train_flg=False)什么都不做, 直接原样输出
+    """
+    def __init__(self, dropout_ratio=0.5):
+        """dropout_ratio: 丢弃概率, 0.5 表示每个元素有一半概率被置0(常用值)"""
+        self.dropout_ratio = dropout_ratio  # 存成实例属性, 每次 forward 都要用
+        self.mask = None  # 布尔掩码(True=保留, False=被丢弃), forward 生成、backward 复用
+
+    def forward(self, x, train_flg=True):
+        """正向传播: 训练时随机丢弃+等比例放大; 推理时原样通过
+        train_flg: 训练/推理开关——Dropout 只在训练时生效"""
+        if train_flg:
+            # 生成 0~1 均匀分布的随机矩阵, 与 x 同形状;
+            # 大于 dropout_ratio 的位置记 True(保留), 其余 False(丢弃)
+            self.mask = np.random.rand(*x.shape) > self.dropout_ratio
+            # 保留位置: 值 × 1/(1-dropout_ratio) 放大, 让"期望"和输入一致
+            # (一半元素被乘 2, 期望才不变); mask 布尔数组参与乘法时 False 按 0 算
+            out = self.mask * x * 1.0 / (1 - self.dropout_ratio)
+        else:
+            out = x  # 推理阶段: 已无随机性, 直接输出(mask 保留着最近一次训练时的值, 但不再使用)
+        return out
+
+    def backward(self, dout):
+        """反向传播: 被丢弃的位置梯度为0(信号本来就没通过), 保留位置原样通过(放大系数不参与求导)"""
+        # mask 是 forward 时生成的同一张掩码: 没被丢的元素导数是 1,
+        # 所以 dL/dx = dout 乘上 0/1 掩码即可; *1/(1-r) 是常数, 对 x 求导不变
+        return self.mask * dout
+
+
+
+if __name__ == "__main__":
+    # 自测: 与手算结果对照
+    relu = Relu()
+    x = np.array([[1.0, -0.5], [-2.0, 3.0]])
+    print(relu.forward(x))   # [[ 1. 0.], [0. 3.]]: 负数全变0
+    print(relu.backward(np.ones((2, 2))))  # [[1. 0.], [0. 1.]]: 负数位置梯度断流
+
+    sig = Sigmoid()
+    print(sig.forward(np.array([0.0])))   # [0.5]
+    # 0.5*(1-0.5)=0.25
+    print(sig.backward(np.array([1.0])))  # [0.25]
+
+    # Affin 自测: 用数值微分对照解析反向传播的结果(应基本一致)
+    from numerical_gradient import numerical_gradient
+    affin = Affin(W=np.random.randn(3, 2), b=np.random.randn(2))
+    xa = np.random.randn(4, 3)  # batch=4, 输入3维
+    dout = np.ones((4, 2))      # dL/dOut 全1, 相当于对 Out^2/2 求导
+    affin.forward(xa)  # 先正向传播, 层内部缓存 x, 反向传播要用
+    dx = affin.backward(dout)   # 解析梯度
+    f = lambda z: np.sum(np.dot(z, affin.W) + affin.b)  # 目标函数: sum(Out), 其dL/dOut恰好全1
+    dx_num = numerical_gradient(f, xa)  # 数值梯度
+    print("Affin dx 误差:", np.abs(dx - dx_num).max())  # 应 < 1e-8
+
+    # SoftmaxWithLoss 自测: backward 的 (y-t)/N 应等于损失对 x 的数值梯度
+    layer = SoftmaxWithLoss()
+    xa = np.random.randn(2, 3)          # 仿射输出 a, batch=2
+    t = np.array([[1, 0, 0], [0, 1, 0]])  # one-hot 标签
+    layer.forward(xa, t)
+    dx = layer.backward(1)
+    f = lambda z: layer.forward(z, t)  # 数值微分以"损失"为目标函数
+    dx_num = numerical_gradient(f, xa)
+    print("SoftmaxWithLoss dx 误差:", np.abs(dx - dx_num).max())  # 应 < 1e-8

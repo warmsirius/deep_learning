@@ -69,29 +69,73 @@ class Momentum:
 
 
 class Nesterov:
+    """Nesterov 动量(前瞻修正的"系数近似"实现, 采用鱼书速度约定)
+
+    符号约定: v 是速度/位移, 与参数移动方向同向; 梯度 g 指损失增大方向,
+    所以速度要朝负梯度修正, 用减号
+
+    前两步与普通 Momentum 完全一样:
+        v <- β * v - η * g              (速度: 保留一部分旧速度 + 负梯度修正)
+    区别只在参数更新:
+        普通 Momentum:  W <- W + v
+        这段实现:       W <- W + β² * v - (1 + β) * η * g   (v 是已更新后的 v)
+
+    代入 v = βv_旧 - ηg 展开后, 实际效果等价于:
+        W <- W + β³ * v_旧 - (β² + β + 1) * η * g
+    对比普通 Momentum 的展开 W <- W + β * v_旧 - η * g (0 < β < 1):
+        - 历史动量被削弱: β³ < β
+        - 当前梯度被加强: (β² + β + 1)η > η
+
+    直观理解: 标准 Nesterov 是先按惯性走到前瞻点 W + βv, 在那里算梯度, 提前感知前方坡度;
+    这段实现没有真的去前瞻点算梯度(梯度仍在 W 处算, 计算流程与普通 Momentum 相同,
+    不需要构造临时前瞻参数, 只改参数更新公式), 而是用
+    "削弱历史(更不相信旧惯性) + 加强当前(更相信眼前坡度)"的系数调整,
+    近似达到"提前修正"的效果
+
+    数值例子: W=10, v_旧=0, g=10, η=0.1, β=0.9
+        普通 Momentum: v = 0.9*0 - 0.1*10 = -1,  W = 10 + (-1) = 9
+        这段实现:      v = -1,
+                       W = 10 + 0.9²*(-1) - (1+0.9)*0.1*10 = 10 - 0.81 - 1.9 = 7.29
+        一步走得更远 —— 因为加强了当前梯度修正
+
+    一句话总结:
+        速度更新与普通 Momentum 相同(v <- βv - ηg);
+        参数更新 W <- W + β²v - (1+β)ηg, 展开后历史动量系数 β→β³(削弱)、
+        当前梯度系数 η→(β²+β+1)η(加强), 以此模拟 Nesterov 的前瞻修正效果
+
+    用法(接口与 SGD/Momentum 一致, 可互相替换):
+        optimizer = Nesterov(lr=0.1, momentum=0.9)
+        optimizer.update(network.params, grads)
+    """
     def __init__(self, lr=0.01, momentum=0.9):
-        self.lr = lr                    # 学习率 (η)
-        self.momentum = momentum        # 动量系数 (γ 或 μ)
-        self.v = None                   # 速度/动量状态变量，初始为 None
+        """lr: 学习率 η, 含义同 Momentum
+        momentum: 动量系数 β, 通常取 0.9; 表示每步保留多少"旧速度"
+        """
+        self.lr = lr                    # 学习率 η, 存成实例属性供 update 使用
+        self.momentum = momentum        # 动量系数 β (0~1 之间), β³<β<1: β 越大惯性越强
+        self.v = None                   # 速度/动量状态字典 {"W1":..., "b1":...}, 首次 update 时才初始化
 
     def update(self, params, grads):
+        """执行一步参数更新(接口与 SGD.update 相同)
+        params: 参数字典, 会被原地修改
+        grads:  梯度字典, 键与 params 相同
+        """
         # 如果 v 还未初始化，则根据 params 的结构创建全零的字典
         if self.v is None:
             self.v = {}
             for key, val in params.items():
-                self.v[key] = np.zeros_like(val)
-        
+                self.v[key] = np.zeros_like(val)  # 与参数同形状、同类型(dtype)的零数组
+
         # 遍历每一个参数，进行更新
         for key in params.keys():
-            # 第1步: 更新速度变量 (v)
-            # v = momentum * v - lr * grad
-            # 这部分结合了传统的动量项和当前的梯度
-            self.v[key] *= self.momentum
-            self.v[key] -= self.lr * grads[key]
-            
-            # 第2步: 更新参数 (params)
-            # params += momentum^2 * v - (1 + momentum) * lr * grad
+            # ===== 第1步: 更新速度变量 v —— 与普通 Momentum 完全一样 =====
+            self.v[key] *= self.momentum           # v = βv: 旧速度保留 β 比例(历史惯性衰减)
+            self.v[key] -= self.lr * grads[key]    # v = βv - ηg: 朝负梯度方向加一点修正
+
+            # ===== 第2步: 更新参数 —— 与普通 Momentum 的区别所在 =====
+            # W += β²v: 沿"更新后的 v"只走 β² 比例, 即展开后的历史动量 β³ < β(削弱旧惯性)
             params[key] += self.momentum * self.momentum * self.v[key]
+            # W -= (1+β)ηg: 再按当前梯度直接修一大步, 展开后梯度系数 (β²+β+1)η > η(加强当前坡度)
             params[key] -= (1 + self.momentum) * self.lr * grads[key]
 
 

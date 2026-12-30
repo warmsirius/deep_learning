@@ -1,4 +1,5 @@
 from collections import OrderedDict
+import pickle
 import numpy as np
 from layers import Convolution, Pooling, SoftmaxWithLoss, Relu, Affine
 
@@ -77,6 +78,15 @@ class SimpleConvNet:
         loss = self.last_layer.forward(y, t)  # softmax + 交叉熵(该层同时缓存 y/t 供反向传播)
         return loss
 
+    def accuracy(self, x, t):
+        """计算识别精度: 预测类别 == 标签类别的样本占比(0~1)"""
+        y = self.predict(x)              # 打分 (N, 10)
+        y = np.argmax(y, axis=1)         # 每个样本取打分最大的类别下标
+        if t.ndim != 1:                  # 标签是 one-hot 矩阵时也转成类别下标
+            t = np.argmax(t, axis=1)
+
+        return np.sum(y == t) / float(x.shape[0])  # 预测==标签的个数 / 样本总数
+
     def gradient(self, x, t):
         """用误差反向传播法求全部参数的梯度
         x: 输入; t: one-hot 标签(算损失/梯度必需)
@@ -99,3 +109,33 @@ class SimpleConvNet:
         gradient["W3"] = self.layers["Affine2"].dW
         gradient["b3"] = self.layers["Affine2"].db
         return gradient
+
+    def save_params(self, file_path="params.pkl"):
+        """把训练好的参数保存到 pickle 文件(推理时可加载, 不用重新训练)
+        file_path: 保存路径, 默认当前目录 params.pkl"""
+        params = {}
+        for key, val in self.params.items():  # 只保存数值部分(ndarray 可直接 pickle)
+            params[key] = val
+        with open(file_path, "wb") as f:  # 二进制写模式
+            pickle.dump(params, f)
+
+    def load_params(self, file_path="params.pkl"):
+        """从 pickle 文件加载参数, 写回 self.params 和各层
+        前提: 网络结构与保存时一致(层数/形状相同)"""
+        with open(file_path, "rb") as f:  # 二进制读模式
+            params = pickle.load(f)
+
+        self.params["W1"] = params["W1"]  # 依次写回参数字典
+        self.params["b1"] = params["b1"]
+        self.params["W2"] = params["W2"]
+        self.params["b2"] = params["b2"]
+        self.params["W3"] = params["W3"]
+        self.params["b3"] = params["b3"]
+
+        # 各层持有的是 params 里数组的引用, 但为稳妥起见显式写入各层
+        self.layers["Conv1"].W = self.params["W1"]   # 卷积层
+        self.layers["Conv1"].b = self.params["b1"]
+        self.layers["Affine1"].W = self.params["W2"]  # 全连接1
+        self.layers["Affine1"].b = self.params["b2"]
+        self.layers["Affine2"].W = self.params["W3"]  # 全连接2
+        self.layers["Affine2"].b = self.params["b3"]

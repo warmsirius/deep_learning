@@ -76,7 +76,7 @@ class Trainer:
 
             x_train_sample, t_train_sample = self.x_train, self.t_train  # 默认用全部样本评估精度
             x_test_sample, t_test_sample = self.x_test, self.t_test
-            if not self.evaluate_sample_num_per_epoch is None:  # 若设置了抽样数, 只取前 t 个样本(评估提速)
+            if self.evaluate_sample_num_per_epoch is not None:  # 若设置了抽样数, 只取前 t 个样本(评估提速)
                 t = self.evaluate_sample_num_per_epoch
                 x_train_sample, t_train_sample = self.x_train[:t], self.t_train[:t]
                 x_test_sample, t_test_sample = self.x_test[:t], self.t_test[:t]

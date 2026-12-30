@@ -66,8 +66,12 @@ class Affine:
         self.db = None  # 反向传播时算出的 dL/db, 供梯度下降更新 b
 
     def forward(self, x):
-        """正向传播: 仿射变换(矩阵乘法+偏置), x 形状 (batch, 输入维)"""
-        self.x = x  # 缓存输入, 反向传播算 dL/dW = x^T·dout 要用
+        """正向传播: 仿射变换(矩阵乘法+偏置)
+        x: 2 维 (batch, 输入维) 或 4 维 (batch, C, H, W)——
+        CNN 中池化输出是 4 维, 这里统一展平成 2 维再乘 W(鱼书第7章 CNN 版写法)"""
+        self.original_x_shape = x.shape  # 记住原始形状(4维时), backward 还原 dx 用
+        x = x.reshape(x.shape[0], -1)    # (N,C,H,W) -> (N, C*H*W); 2 维输入此步无变化
+        self.x = x  # 缓存(展平后的)输入, 反向传播算 dL/dW = x^T·dout 要用
         out = np.dot(x, self.W) + self.b  # x·W: (batch,输入维)×(输入维,输出维), 再加偏置
         return out
 
@@ -78,6 +82,7 @@ class Affine:
         self.dW = np.dot(self.x.T, dout)  # dL/dW = x^T·dout: (输入维,batch)×(batch,输出维)
         self.db = np.sum(dout, axis=0)  # dL/db = 每行导数按batch求和: 偏置是加法, 导数原样累加
 
+        dx = dx.reshape(*self.original_x_shape)  # 还原成 forward 时输入的形状(4维时展回 (N,C,H,W))
         return dx
 
 

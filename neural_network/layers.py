@@ -334,3 +334,120 @@ if __name__ == "__main__":
     f = lambda z: layer.forward(z, t)  # 数值微分以"损失"为目标函数
     dx_num = numerical_gradient(f, xa)
     print("SoftmaxWithLoss dx 误差:", np.abs(dx - dx_num).max())  # 应 < 1e-8
+
+
+from util import im2col, col2im
+
+class Convolution:
+    """卷积层: 用滑动窗口在图像上提取局部特征, 是 CNN 的核心层
+    实现: 不真的做滑动卷积, 而是 im2col 把所有窗口数据展开成 2 维矩阵,
+    卷积运算退化为一次矩阵乘法 col·col_W, 快且代码简单
+    输出形状: (N, FN, out_h, out_w); 权重 W 形状 (FN, C, FH, FW)
+
+    反向传播的三份梯度(与 Affine 层同构, 只是"行"对应窗口位置):
+        dW = col^T · dout   (每个窗口的输入 × 该窗口的输出梯度, 累加成滤波器梯度)
+        db = dout 按窗口位置求和
+        dx = col2im(dout · col_W^T)  (把矩阵梯度摊回原图, 重叠处累加)
+    """
+    def __init__(self, W, b, stride=1, pad=0):
+        self.W = W          # 滤波器(卷积核), 形状 (输出通道FN, 输入通道C, 核高FH, 核宽FW)
+        self.b = b          # 偏置, 形状 (FN,), 每个输出通道一个
+        self.stride = stride  # 步幅: 滤波器每次滑动几个像素
+        self.pad = pad      # 填充: 输入四周补 0 的圈数(控制输出尺寸/边缘信息)
+
+        # 中间数据(反向传播要用的缓存)
+        self.x = None      # 正向的输入 x, col2im 还原 dx 时需要它的形状
+        self.col = None    # im2col 展开的输入 (N*OH*OW, C*FH*FW), 算 dW 要用
+        self.col_W = None  # W 展开转置后的 2 维矩阵, 算 dx(dout·col_W^T) 要用
+
+        # 权重和偏置参数的梯度
+        self.dW = None     # dL/dW, 形状与 W 相同, 供优化器更新
+        self.db = None     # dL/db, 形状与 b 相同
+
+    def forward(self, x):
+        """正向传播: im2col 展开 -> 矩阵乘法 -> 还原成 4 维输出
+        x: 输入, 形状 (N样本数, C输入通道, H高, W宽)"""
+        FN, C, FH, FW = self.W.shape  # 滤波器的: 输出通道数/输入通道数/核高/核宽
+        N, C, H, W = x.shape          # 输入的: 样本数/通道数/高/宽
+        out_h = 1 + int((H + 2*self.pad - FH) / self.stride)  # 输出高: 标准卷积尺寸公式
+        out_w = 1 + int((W + 2*self.pad - FW) / self.stride)  # 输出宽: 同上
+
+        col = im2col(x, FH, FW, self.stride, self.pad)  # 展开: (N*out_h*out_w, C*FH*FW), 每行=一个窗口位置的输入
+        col_W = self.W.reshape(FN, -1).T  # 滤波器也展开成 2 维: (FN, C*FH*FW) -> 转置 (C*FH*FW, FN), 与 col 的行对齐
+
+        out = np.dot(col, col_W) + self.b  # 卷积 = 矩阵乘法: (N*OH*OW, C*FH*FW)×(C*FH*FW, FN) + 偏置广播
+        out = out.reshape(N, out_h, out_w, -1).transpose(0, 3, 1, 2)  # 行序是(H,W,通道), 还原成 (N,FN,out_h,out_w) 的通道优先布局
+
+        self.x = x        # 缓存输入(col2im 需要)
+        self.col = col    # 缓存展开输入(算 dW 需要)
+        self.col_W = col_W  # 缓存展开权重(算 dx 需要)
+
+        return out
+
+    def backward(self, dout):
+        """反向传播: dout 是 dL/dOut, 形状 (N, FN, out_h, out_w)
+        数学结构与 Affine 的反向传播完全一样(x=col, W=col_W), 直接套用"""
+        FN, C, FH, FW = self.W.shape
+        dout = dout.transpose(0,2,3,1).reshape(-1, FN)  # 先变回 (N,OH,OW,FN) 再拉平: (N*OH*OW, FN), 行=窗口位置, 列=输出通道
+
+        self.db = np.sum(dout, axis=0)  # dL/db: 偏置加在每个窗口的输出上, 梯度按所有窗口位置求和
+        self.dW = np.dot(self.col.T, dout)  # dL/dW = col^T·dout: (C*FH*FW, FN), 每个滤波器元素 = 它在各窗口的输入 × 对应输出梯度 的累加
+        self.dW = self.dW.transpose(1, 0).reshape(FN, C, FH, FW)  # 转成 (FN, C*FH*FW) 再还原成滤波器的 4 维形状
+
+        dcol = np.dot(dout, self.col_W.T)  # dL/dcol = dout·col_W^T: (N*OH*OW, C*FH*FW), 反向传播到"每个窗口的输入"
+        dx = col2im(dcol, self.x.shape, FH, FW, self.stride, self.pad)  # col2im 摊回原图: 重叠窗口的梯度自动累加(+=), 得 dL/dx
+
+        return dx
+
+
+class Pooling:
+    """最大池化层(Max Pooling): 在每个池化窗口里只保留最大值
+    作用: 缩小空间尺寸(H,W)、让特征对微小平移不敏感、减少计算量
+    实现: 复用 im2col! 把每个池化窗口的数据拉成一行 (pool_h*pool_w,),
+    每行取 max 就是池化输出——巧妙的复用, 不用写滑动窗口逻辑
+    反向传播: max 是".argmax 选一个"的操作, 梯度只流向被选中的那个最大值位置
+    """
+    def __init__(self, pool_h, pool_w, stride=1, pad=0):
+        self.pool_h = pool_h  # 池化窗口高(如 2x2 池化取 2)
+        self.pool_w = pool_w  # 池化窗口宽
+        self.stride = stride  # 步幅(通常等于池化窗口大小, 即窗口不重叠)
+        self.pad = pad        # 填充(池化一般不用, 默认 0)
+
+        self.x = None       # 正向的输入(col2im 还原 dx 需要)
+        self.arg_max = None  # 每个窗口最大值的列下标, 反向传播时用它在窗口内"定位"最大值
+
+    def forward(self, x):
+        """正向传播: 展开成窗口行 -> 每行取 max -> 还原 4 维
+        x: 输入, 形状 (N, C, H, W)"""
+        N, C, H, W = x.shape
+        out_h = int(1 + (H - self.pool_h) / self.stride)  # 输出高(池化通常无 pad, 公式少 2*pad 项)
+        out_w = int(1 + (W - self.pool_w) / self.stride)  # 输出宽
+
+        col = im2col(x, self.pool_h, self.pool_w, self.stride, self.pad)  # 展开: (N*OH*OW, C*PH*PW)——注意通道混在行里
+        col = col.reshape(-1, self.pool_h*self.pool_w)  # 再折叠通道: 每行=一个(通道,窗口位置)的池化窗口, 共 N*C*OH*OW 行
+
+        arg_max = np.argmax(col, axis=1)  # 每行(每个池化窗口)最大值的下标(0~PH*PW-1), 反向传播要"定位"它
+        out = np.max(col, axis=1)         # 每行取最大值: 这就是 max pooling 本体
+        out = out.reshape(N, out_h, out_w, C).transpose(0, 3, 1, 2)  # 行序是(N,OH,OW,C), 还原成 (N,C,OH,OW) 通道优先
+
+        self.x = x          # 缓存输入
+        self.arg_max = arg_max  # 缓存最大值位置
+
+        return out
+
+    def backward(self, dout):
+        """反向传播: 梯度只流回每个窗口的"最大值"位置, 窗口内其余位置梯度为0
+        (max 相当于从 PH*PW 个输入里选 1 个, 被选者导数1, 其余导数0)
+        dout: dL/dOut, 形状 (N, C, out_h, out_w)"""
+        dout = dout.transpose(0, 2, 3, 1)  # (N,C,OH,OW) -> (N,OH,OW,C), 对齐 forward 中间数据的行序
+
+        pool_size = self.pool_h * self.pool_w  # 每个窗口内的元素个数
+        dmax = np.zeros((dout.size, pool_size))  # 画布: dout 展平后的每个元素 对应 一行窗口(先全 0)
+        # 把每个窗口的上游梯度放到"最大值所在的列": arg_max 是 forward 缓存的行内下标
+        dmax[np.arange(self.arg_max.size), self.arg_max.flatten()] = dout.flatten()
+        dmax = dmax.reshape(dout.shape + (pool_size,))  # 每行还原成 (OH,OW,C,PH*PW): 梯度在窗口内的分布(只有 max 处非0)
+
+        dcol = dmax.reshape(dmax.shape[0] * dmax.shape[1] * dmax.shape[2], -1)  # 拉平成 col2im 要的 2 维 (N*OH*OW, C*PH*PW)
+        dx = col2im(dcol, self.x.shape, self.pool_h, self.pool_w, self.stride, self.pad)  # 摊回原图(池化窗口通常不重叠, 但 += 也兼容重叠情形)
+
+        return dx
